@@ -1,145 +1,82 @@
-
-name: Build APK
+name: Build and Publish NeBooster+
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Setup Java
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK components
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-
-          yes | sdkmanager --licenses || true
-
-          sdkmanager \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: "8.7"
+          gradle-version: '8.13'
 
-      - name: Generate launcher icons
+      - name: Arrange project files
         run: |
-          test -f Logo.png || {
-            echo "ERROR: Logo.png missing"
-            exit 1
+          SRC=app/src/main
+          mkdir -p $SRC/java/com/example/tappilot $SRC/res/drawable $SRC/res/values $SRC/res/xml
+
+          cp MainActivity.java $SRC/java/com/example/tappilot/
+          cp ClickService.java $SRC/java/com/example/tappilot/
+          cp AndroidManifest.xml $SRC/
+          cp strings.xml $SRC/res/values/
+          cp acc.xml $SRC/res/xml/
+
+          echo '<resources><string name="app_name">NeBooster+</string></resources>' > $SRC/res/values/name.xml
+
+          cp Logo.png $SRC/res/drawable/logo.png
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+
+          android {
+            namespace 'com.example.tappilot'
+            compileSdk 34
+
+            defaultConfig {
+              applicationId 'com.example.tappilot'
+              minSdk 26
+              targetSdk 34
+              versionCode 1
+              versionName '1.0'
+            }
+
+            compileOptions {
+              sourceCompatibility JavaVersion.VERSION_17
+              targetCompatibility JavaVersion.VERSION_17
+            }
           }
-
-          python3 -m pip install --quiet pillow
-
-          python3 - <<'PY'
-          from PIL import Image
-          import os
-
-          src = Image.open("Logo.png").convert("RGBA")
-
-          sizes = {
-              "mipmap-mdpi": 48,
-              "mipmap-hdpi": 72,
-              "mipmap-xhdpi": 96,
-              "mipmap-xxhdpi": 144,
-              "mipmap-xxxhdpi": 192,
-          }
-
-          for folder, px in sizes.items():
-              path = f"app/src/main/res/{folder}"
-              os.makedirs(path, exist_ok=True)
-
-              img = src.resize(
-                  (px, px),
-                  Image.Resampling.LANCZOS
-              )
-
-              img.save(f"{path}/ic_launcher.png")
-              img.save(f"{path}/ic_launcher_round.png")
-
-          print("Icons generated successfully")
-          PY
-
-      - name: Remove adaptive icons
-        run: |
-          rm -f app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
-
-      - name: Create local.properties
-        run: |
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
-
-      - name: Verify tools
-        run: |
-          java -version
-          gradle --version
-          command -v sdkmanager
-          sdkmanager --list_installed
+          EOF
 
       - name: Build APK
         run: |
-          set -o pipefail
+          gradle assembleDebug
+          mkdir -p release
+          cp app/build/outputs/apk/debug/app-debug.apk release/NeBooster+.apk
 
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-
-            ./gradlew assembleDebug \
-              --stacktrace \
-              --no-daemon \
-              --console=plain \
-              2>&1 | tee build.log
-          else
-            gradle assembleDebug \
-              --stacktrace \
-              --no-daemon \
-              --console=plain \
-              2>&1 | tee build.log
-          fi
-
-      - name: Print build errors
-        if: failure()
-        run: |
-          if [ -f build.log ]; then
-            tail -n 150 build.log
-          fi
-
-      - name: Verify APK
-        run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-
-          test -f "$APK" || {
-            echo "APK not found"
-            exit 1
-          }
-
-          ls -lh "$APK"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: NeBoosterPlus-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
+          name: NeBooster+
+          path: release/NeBooster+.apk
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" release/NeBooster+.apk \
+            --target "$GITHUB_SHA" \
+            --title "NeBooster+ Build ${GITHUB_RUN_NUMBER}" \
+            --notes "Automatically built NeBooster+ APK."
