@@ -11,74 +11,138 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: neboostplus-build
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build NeBoostPlus DEBUG APK
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Download repository
       - name: Checkout Repository
         uses: actions/checkout@v5
 
+      # 2. Install Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
           node-version: '22'
 
+      # 3. Install Java
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
+      # 4. Setup Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
+      # 5. Install Android SDK components
+      - name: Install Android Components
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+      # 6. Check repository and website
+      - name: Validate Repository
+        shell: bash
+        run: |
+          echo "Checking repository..."
+
+          if [ -f index.html ]; then
+            echo "Website found in repository root."
+            echo "SOURCE=root" >> "$GITHUB_ENV"
+
+          elif [ -f docs/index.html ]; then
+            echo "Website found in docs folder."
+            echo "SOURCE=docs" >> "$GITHUB_ENV"
+
+          else
+            echo "ERROR: index.html not found."
+            echo "Expected index.html or docs/index.html."
+            exit 1
+          fi
+
+          if [ ! -f Logo.png ]; then
+            echo "WARNING: Logo.png not found in repository root."
+          fi
+
+      # 7. Prepare website files
       - name: Prepare Website
         run: |
           mkdir -p www
 
-          if [ -f index.html ]; then
+          if [ "$SOURCE" = "root" ]; then
             rsync -a \
               --exclude='.git' \
               --exclude='.github' \
-              --exclude='android' \
               --exclude='node_modules' \
+              --exclude='android' \
               --exclude='www' \
               --exclude='release' \
               ./ www/
-          elif [ -f docs/index.html ]; then
-            cp -a docs/. www/
           else
-            echo "ERROR: No index.html found!"
+            cp -a docs/. www/
+          fi
+
+          if [ ! -f www/index.html ]; then
+            echo "ERROR: Website preparation failed."
             exit 1
           fi
 
-          test -f www/index.html
-
-      - name: Create Capacitor Android Project
+      # 8. Prepare Capacitor
+      - name: Install Capacitor
         run: |
-          npm init -y
+          if [ ! -f package.json ]; then
+            npm init -y
+          fi
 
-          npm install \
+          npm install --no-audit --no-fund \
             @capacitor/core@6 \
             @capacitor/cli@6 \
             @capacitor/android@6
 
+      # 9. Generate Android project
+      - name: Create Android Project
+        run: |
           npx cap init NeBoostPlus com.neboostplus.app \
             --web-dir=www
 
           npx cap add android
 
+      # 10. Set application name
       - name: Configure App Name
         run: |
-          sed -i 's|<string name="app_name">.*</string>|<string name="app_name">NeBoostPlus</string>|' \
-            android/app/src/main/res/values/strings.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
 
-      - name: Configure App Icon
+          path = "android/app/src/main/res/values/strings.xml"
+          tree = ET.parse(path)
+          root = tree.getroot()
+
+          app_name = root.find("./string[@name='app_name']")
+
+          if app_name is None:
+              app_name = ET.SubElement(root, "string", name="app_name")
+
+          app_name.text = "NeBoostPlus"
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+
+          print("Application name configured.")
+          PY
+
+      # 11. Generate launcher icons
+      - name: Configure Logo
         run: |
           if [ -f Logo.png ]; then
-            sudo apt-get update
+            sudo apt-get update -qq
             sudo apt-get install -y imagemagick
 
             for item in \
@@ -91,57 +155,103 @@ jobs:
               density="${item%%:*}"
               size="${item##*:}"
 
-              mkdir -p "android/app/src/main/res/mipmap-$density"
+              DIR="android/app/src/main/res/mipmap-$density"
+              mkdir -p "$DIR"
 
               convert Logo.png \
                 -resize "${size}x${size}" \
                 -gravity center \
                 -background none \
                 -extent "${size}x${size}" \
-                "android/app/src/main/res/mipmap-$density/ic_launcher.png"
+                "$DIR/ic_launcher.png"
+
+              cp "$DIR/ic_launcher.png" \
+                "$DIR/ic_launcher_round.png"
             done
 
-            rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+            rm -f \
+              android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
+              android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+
+            echo "NeBoostPlus logo configured."
           else
-            echo "Logo.png not found; using default icon."
+            echo "Using default Capacitor launcher icon."
           fi
 
+      # 12. Synchronize website and Android
       - name: Sync Android Project
-        run: npx cap sync android
+        run: |
+          npx cap sync android
 
+      # 13. Validate Android project
+      - name: Check Android Project
+        run: |
+          test -f android/gradlew
+          test -f android/app/build.gradle
+          test -f android/app/src/main/AndroidManifest.xml
+
+          echo "Android project validation successful."
+
+      # 14. Build DEBUG APK
       - name: Build DEBUG APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
 
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            assembleDebug
+
+      # 15. Verify and prepare APK
       - name: Prepare APK
+        shell: bash
         run: |
-          mkdir -p release
-          cp android/app/build/outputs/apk/debug/app-debug.apk \
-            release/NeBoostPlus.apk
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
 
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: Debug APK was not generated."
+
+            find android -type f -name "*.apk"
+
+            exit 1
+          fi
+
+          mkdir -p release
+          cp "$APK" release/NeBoostPlus.apk
+
+          echo "APK successfully generated:"
+          ls -lh release/NeBoostPlus.apk
+
+      # 16. Upload downloadable artifact
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: NeBoostPlus-DEBUG
           path: release/NeBoostPlus.apk
+          if-no-files-found: error
           retention-days: 30
 
+      # 17. Generate unique release tag
       - name: Generate Release Tag
         id: tag
         run: |
           echo "tag=v$(date -u +'%Y.%m.%d')-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
+      # 18. Publish GitHub Release
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          name: NeBoostPlus ${{ steps.tag.outputs.tag }}
+          name: NeBoostPlus DEBUG ${{ steps.tag.outputs.tag }}
           body: |
             # NeBoostPlus
 
-            Android Debug APK.
+            Automatically generated Android DEBUG APK.
+
+            Application: NeBoostPlus
+            Package: com.neboostplus.app
+            Build: Debug
 
             Download NeBoostPlus.apk below.
           files: release/NeBoostPlus.apk
