@@ -38,37 +38,40 @@ jobs:
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      - name: Prepare Website
+      - name: Arrange Android Project
+        shell: bash
         run: |
-          mkdir -p app/src/main/assets/www
+          set -e
 
-          if [ -f index.html ]; then
-            rsync -a \
-              --exclude='.git' \
-              --exclude='.github' \
-              --exclude='app' \
-              --exclude='release' \
-              --exclude='node_modules' \
-              ./ app/src/main/assets/www/
+          SRC=app/src/main
 
-          elif [ -f docs/index.html ]; then
-            cp -a docs/. app/src/main/assets/www/
+          mkdir -p "$SRC/java/com/neboostplus/app"
+          mkdir -p "$SRC/res/drawable"
+          mkdir -p "$SRC/res/values"
 
-          else
-            echo "ERROR: index.html not found!"
+          if [ ! -f MainActivity.java ]; then
+            echo "ERROR: MainActivity.java missing."
             exit 1
           fi
 
-      - name: Arrange Android Project
-        run: |
-          mkdir -p app/src/main/java/com/neboostplus/app
-          mkdir -p app/src/main/res/drawable
-          mkdir -p app/src/main/res/mipmap-mdpi
-          mkdir -p app/src/main/res/mipmap-hdpi
-          mkdir -p app/src/main/res/mipmap-xhdpi
-          mkdir -p app/src/main/res/mipmap-xxhdpi
-          mkdir -p app/src/main/res/mipmap-xxxhdpi
-          mkdir -p app/src/main/res/values
+          if [ ! -f AndroidManifest.xml ]; then
+            echo "ERROR: AndroidManifest.xml missing."
+            exit 1
+          fi
+
+          cp MainActivity.java "$SRC/java/com/neboostplus/app/"
+
+          cp AndroidManifest.xml "$SRC/"
+
+          if [ -f strings.xml ]; then
+            cp strings.xml "$SRC/res/values/"
+          fi
+
+          cat > "$SRC/res/values/neboostplus.xml" <<'EOF'
+          <resources>
+              <string name="app_name">NeBoostPlus</string>
+          </resources>
+          EOF
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
@@ -78,6 +81,7 @@ jobs:
                   gradlePluginPortal()
               }
           }
+
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -85,6 +89,7 @@ jobs:
                   mavenCentral()
               }
           }
+
           rootProject.name = 'NeBoostPlus'
           include ':app'
           EOF
@@ -119,119 +124,54 @@ jobs:
           }
           EOF
 
-          cat > app/src/main/res/values/strings.xml <<'EOF'
-          <resources>
-              <string name="app_name">NeBoostPlus</string>
-          </resources>
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-              <uses-permission android:name="android.permission.INTERNET"/>
-
-              <application
-                  android:allowBackup="true"
-                  android:label="@string/app_name"
-                  android:icon="@mipmap/ic_launcher"
-                  android:usesCleartextTraffic="false"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
-
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-
-                  </activity>
-
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/com/neboostplus/app/MainActivity.java <<'EOF'
-          package com.neboostplus.app;
-
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.webkit.WebView;
-          import android.webkit.WebViewClient;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebSettings;
-
-          public class MainActivity extends Activity {
-
-              private WebView webView;
-
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-
-                  webView = new WebView(this);
-
-                  WebSettings settings = webView.getSettings();
-                  settings.setJavaScriptEnabled(true);
-                  settings.setDomStorageEnabled(true);
-
-                  webView.setWebViewClient(new WebViewClient());
-                  webView.setWebChromeClient(new WebChromeClient());
-
-                  setContentView(webView);
-                  webView.loadUrl("file:///android_asset/www/index.html");
-              }
-
-              @Override
-              public void onBackPressed() {
-                  if (webView.canGoBack()) {
-                      webView.goBack();
-                  } else {
-                      super.onBackPressed();
-                  }
-              }
-          }
-          EOF
-
-      - name: Configure Logo
+      - name: Configure Application Icon
         run: |
-          if [ -f Logo.png ]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y imagemagick
+          set -e
 
-            for item in \
-              "mdpi:48" \
-              "hdpi:72" \
-              "xhdpi:96" \
-              "xxhdpi:144" \
-              "xxxhdpi:192"
-            do
-              density="${item%%:*}"
-              size="${item##*:}"
-
-              convert Logo.png \
-                -resize "${size}x${size}" \
-                -gravity center \
-                -background none \
-                -extent "${size}x${size}" \
-                "app/src/main/res/mipmap-$density/ic_launcher.png"
-            done
-          else
-            echo "ERROR: Logo.png missing from repository root."
+          if [ ! -f Logo.png ]; then
+            echo "ERROR: Logo.png missing."
             exit 1
           fi
+
+          sudo apt-get update -qq
+          sudo apt-get install -y imagemagick
+
+          for item in \
+            "mdpi:48" \
+            "hdpi:72" \
+            "xhdpi:96" \
+            "xxhdpi:144" \
+            "xxxhdpi:192"
+          do
+            density="${item%%:*}"
+            size="${item##*:}"
+
+            DIR="app/src/main/res/mipmap-$density"
+            mkdir -p "$DIR"
+
+            convert Logo.png \
+              -resize "${size}x${size}" \
+              -gravity center \
+              -background none \
+              -extent "${size}x${size}" \
+              "$DIR/ic_launcher.png"
+
+            cp "$DIR/ic_launcher.png" \
+              "$DIR/ic_launcher_round.png"
+          done
 
       - name: Build DEBUG APK
         run: |
           gradle --no-daemon assembleDebug
 
-      - name: Verify APK
+      - name: Verify and Rename APK
         run: |
+          set -e
+
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "ERROR: Debug APK not generated."
+            echo "ERROR: APK was not generated."
             exit 1
           fi
 
@@ -240,14 +180,15 @@ jobs:
 
           ls -lh release/NeBoostPlus.apk
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NeBoostPlus
           path: release/NeBoostPlus.apk
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -256,4 +197,4 @@ jobs:
             release/NeBoostPlus.apk \
             --target "$GITHUB_SHA" \
             --title "NeBoostPlus Build ${GITHUB_RUN_NUMBER}" \
-            --notes "Automatically built NeBoostPlus DEBUG APK."
+            --notes "NeBoostPlus automatically generated DEBUG APK."
