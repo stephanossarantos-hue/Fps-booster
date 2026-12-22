@@ -13,61 +13,104 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v5
+      - name: Checkout repository
+        uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v5
+      - name: Setup Java
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v5
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '8.13'
 
-      - name: Arrange project files
+      - name: Find and Arrange Project Files
+        shell: bash
         run: |
+          set -e
+
           SRC=app/src/main
-          mkdir -p $SRC/java/com/example/tappilot $SRC/res/drawable $SRC/res/values $SRC/res/xml
+          JAVA_DIR=$SRC/java/com/example/tappilot
 
-          cp MainActivity.java $SRC/java/com/example/tappilot/
-          cp ClickService.java $SRC/java/com/example/tappilot/
-          cp AndroidManifest.xml $SRC/
-          cp strings.xml $SRC/res/values/
-          cp acc.xml $SRC/res/xml/
+          mkdir -p "$JAVA_DIR"
+          mkdir -p "$SRC/res/drawable"
+          mkdir -p "$SRC/res/values"
+          mkdir -p "$SRC/res/xml"
 
-          echo '<resources><string name="app_name">NeBooster+</string></resources>' > $SRC/res/values/name.xml
+          find_file() {
+            local filename="$1"
+            local destination="$2"
 
-          cp Logo.png $SRC/res/drawable/logo.png
+            local found
+            found=$(find . \
+              -type f \
+              -name "$filename" \
+              ! -path "./app/build/*" \
+              ! -path "./.git/*" \
+              -print -quit)
+
+            if [ -z "$found" ]; then
+              echo "ERROR: Cannot find $filename"
+              exit 1
+            fi
+
+            echo "Found $filename at $found"
+            cp "$found" "$destination"
+          }
+
+          find_file MainActivity.java "$JAVA_DIR/MainActivity.java"
+          find_file ClickService.java "$JAVA_DIR/ClickService.java"
+          find_file AndroidManifest.xml "$SRC/AndroidManifest.xml"
+          find_file strings.xml "$SRC/res/values/strings.xml"
+          find_file acc.xml "$SRC/res/xml/acc.xml"
+          find_file Logo.png "$SRC/res/drawable/logo.png"
+
+          cat > "$SRC/res/values/name.xml" <<'EOF'
+          <resources>
+              <string name="app_name">NeBooster+</string>
+          </resources>
+          EOF
 
           cat > app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' }
+          plugins {
+              id 'com.android.application'
+          }
 
           android {
-            namespace 'com.example.tappilot'
-            compileSdk 34
+              namespace 'com.example.tappilot'
+              compileSdk 34
 
-            defaultConfig {
-              applicationId 'com.example.tappilot'
-              minSdk 26
-              targetSdk 34
-              versionCode 1
-              versionName '1.0'
-            }
+              defaultConfig {
+                  applicationId 'com.example.tappilot'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
 
-            compileOptions {
-              sourceCompatibility JavaVersion.VERSION_17
-              targetCompatibility JavaVersion.VERSION_17
-            }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
           }
           EOF
+
+          echo "Project files arranged successfully."
 
       - name: Build APK
         run: |
           gradle assembleDebug
-          mkdir -p release
-          cp app/build/outputs/apk/debug/app-debug.apk release/NeBooster+.apk
 
-      - uses: actions/upload-artifact@v6
+          mkdir -p release
+
+          cp app/build/outputs/apk/debug/app-debug.apk \
+             release/NeBooster+.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v6
         with:
           name: NeBooster+
           path: release/NeBooster+.apk
@@ -76,7 +119,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" release/NeBooster+.apk \
+          gh release create \
+            "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
+            release/NeBooster+.apk \
             --target "$GITHUB_SHA" \
             --title "NeBooster+ Build ${GITHUB_RUN_NUMBER}" \
             --notes "Automatically built NeBooster+ APK."
