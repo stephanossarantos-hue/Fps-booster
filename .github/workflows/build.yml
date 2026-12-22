@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    name: Build and Release NeBoostPlus
+    name: Build NeBoostPlus DEBUG APK
     runs-on: ubuntu-latest
 
     steps:
@@ -29,28 +29,52 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Prepare Gradle
+      - name: Find Android Project
+        id: project
+        shell: bash
         run: |
-          if [ ! -f gradlew ]; then
-            echo "ERROR: Gradle wrapper not found!"
+          WRAPPER=$(find . -type f -name gradlew \
+            -not -path './.git/*' -print -quit)
+
+          if [ -z "$WRAPPER" ]; then
+            echo "ERROR: No Gradle wrapper found."
+            echo "This repository must contain an Android Gradle project."
+            echo "Check that gradlew and Gradle project files are committed."
             exit 1
           fi
-          chmod +x gradlew
 
-      - name: Build NeBoostPlus APK
-        run: ./gradlew assembleDebug
+          PROJECT_DIR=$(dirname "$WRAPPER")
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          chmod +x "$WRAPPER"
 
-      - name: Find APK
+      - name: Build DEBUG APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Prepare APK
+        shell: bash
         run: |
-          APK=$(find . -type f -path "*/build/outputs/apk/debug/*.apk" | head -n 1)
+          APK=$(find . -type f \
+            -path "*/build/outputs/apk/debug/*.apk" \
+            -not -path './release/*' \
+            -print -quit)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK not found!"
+            echo "ERROR: Debug APK was not generated."
             exit 1
           fi
 
           mkdir -p release
           cp "$APK" release/NeBoostPlus.apk
+
+          echo "APK successfully prepared!"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeBoostPlus-DEBUG
+          path: release/NeBoostPlus.apk
+          retention-days: 30
 
       - name: Generate Release Tag
         id: tag
@@ -61,11 +85,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          name: NeBoostPlus ${{ steps.tag.outputs.tag }}
+          name: NeBoostPlus DEBUG ${{ steps.tag.outputs.tag }}
           body: |
             # NeBoostPlus
 
-            Automatically generated Android APK.
+            Android DEBUG APK build.
 
             Download NeBoostPlus.apk below.
           files: release/NeBoostPlus.apk
