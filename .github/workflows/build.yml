@@ -20,6 +20,11 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v5
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
@@ -29,45 +34,92 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Find Android Project
-        id: project
-        shell: bash
+      - name: Prepare Website
         run: |
-          WRAPPER=$(find . -type f -name gradlew \
-            -not -path './.git/*' -print -quit)
+          mkdir -p www
 
-          if [ -z "$WRAPPER" ]; then
-            echo "ERROR: No Gradle wrapper found."
-            echo "This repository must contain an Android Gradle project."
-            echo "Check that gradlew and Gradle project files are committed."
+          if [ -f index.html ]; then
+            rsync -a \
+              --exclude='.git' \
+              --exclude='.github' \
+              --exclude='android' \
+              --exclude='node_modules' \
+              --exclude='www' \
+              --exclude='release' \
+              ./ www/
+          elif [ -f docs/index.html ]; then
+            cp -a docs/. www/
+          else
+            echo "ERROR: No index.html found!"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$WRAPPER")
-          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          chmod +x "$WRAPPER"
+          test -f www/index.html
+
+      - name: Create Capacitor Android Project
+        run: |
+          npm init -y
+
+          npm install \
+            @capacitor/core@6 \
+            @capacitor/cli@6 \
+            @capacitor/android@6
+
+          npx cap init NeBoostPlus com.neboostplus.app \
+            --web-dir=www
+
+          npx cap add android
+
+      - name: Configure App Name
+        run: |
+          sed -i 's|<string name="app_name">.*</string>|<string name="app_name">NeBoostPlus</string>|' \
+            android/app/src/main/res/values/strings.xml
+
+      - name: Configure App Icon
+        run: |
+          if [ -f Logo.png ]; then
+            sudo apt-get update
+            sudo apt-get install -y imagemagick
+
+            for item in \
+              "mdpi:48" \
+              "hdpi:72" \
+              "xhdpi:96" \
+              "xxhdpi:144" \
+              "xxxhdpi:192"
+            do
+              density="${item%%:*}"
+              size="${item##*:}"
+
+              mkdir -p "android/app/src/main/res/mipmap-$density"
+
+              convert Logo.png \
+                -resize "${size}x${size}" \
+                -gravity center \
+                -background none \
+                -extent "${size}x${size}" \
+                "android/app/src/main/res/mipmap-$density/ic_launcher.png"
+            done
+
+            rm -f android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          else
+            echo "Logo.png not found; using default icon."
+          fi
+
+      - name: Sync Android Project
+        run: npx cap sync android
 
       - name: Build DEBUG APK
-        working-directory: ${{ steps.project.outputs.dir }}
-        run: ./gradlew --no-daemon assembleDebug
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
 
       - name: Prepare APK
-        shell: bash
         run: |
-          APK=$(find . -type f \
-            -path "*/build/outputs/apk/debug/*.apk" \
-            -not -path './release/*' \
-            -print -quit)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: Debug APK was not generated."
-            exit 1
-          fi
-
           mkdir -p release
-          cp "$APK" release/NeBoostPlus.apk
-
-          echo "APK successfully prepared!"
+          cp android/app/build/outputs/apk/debug/app-debug.apk \
+            release/NeBoostPlus.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -85,11 +137,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          name: NeBoostPlus DEBUG ${{ steps.tag.outputs.tag }}
+          name: NeBoostPlus ${{ steps.tag.outputs.tag }}
           body: |
             # NeBoostPlus
 
-            Android DEBUG APK build.
+            Android Debug APK.
 
             Download NeBoostPlus.apk below.
           files: release/NeBoostPlus.apk
