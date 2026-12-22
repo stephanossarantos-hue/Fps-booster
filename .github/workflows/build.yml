@@ -37,6 +37,8 @@ jobs:
           EOF
       - name: Remove adaptive XML icons so PNG mipmaps take precedence
         run: rm -f app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
+      - name: Verify generated mipmaps
+        run: file app/src/main/res/mipmap-*/ic_launcher*.png
       - name: Ensure Android SDK path
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
