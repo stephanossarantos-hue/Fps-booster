@@ -1,29 +1,63 @@
+
 name: Build APK
-on: [push, workflow_dispatch]
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
-      - name: Generate launcher icons from Logo.png
+
+      - name: Setup Android SDK
         run: |
-          test -f Logo.png || { echo "Missing Logo.png at repo root"; exit 1; }
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
+          yes | sdkmanager --licenses || true
+
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Generate launcher icons
+        run: |
+          if [ ! -f Logo.png ]; then
+            echo "ERROR: Logo.png missing from repository root"
+            exit 1
+          fi
+
           python3 -m pip install --quiet pillow
-          python3 - <<'EOF'
+
+          python3 - <<'PY'
           from PIL import Image
           import os
 
           src = Image.open("Logo.png").convert("RGBA")
+
           sizes = {
               "mipmap-mdpi": 48,
               "mipmap-hdpi": 72,
@@ -31,35 +65,102 @@ jobs:
               "mipmap-xxhdpi": 144,
               "mipmap-xxxhdpi": 192,
           }
+
           for folder, px in sizes.items():
-              out_dir = os.path.join("app/src/main/res", folder)
+              out_dir = os.path.join(
+                  "app/src/main/res", folder
+              )
+
               os.makedirs(out_dir, exist_ok=True)
-              resized = src.resize((px, px), Image.Resampling.LANCZOS)
-              resized.save(os.path.join(out_dir, "ic_launcher.png"), format="PNG")
-              resized.save(os.path.join(out_dir, "ic_launcher_round.png"), format="PNG")
-          EOF
-      - name: Remove adaptive XML icons so PNG mipmaps take precedence
-        run: rm -f app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
-      - name: Ensure local.properties
-        run: echo "sdk.dir=${ANDROID_HOME}" > local.properties
+
+              resized = src.resize(
+                  (px, px),
+                  Image.Resampling.LANCZOS
+              )
+
+              resized.save(
+                  os.path.join(out_dir, "ic_launcher.png")
+              )
+
+              resized.save(
+                  os.path.join(out_dir, "ic_launcher_round.png")
+              )
+
+          print("Launcher icons generated successfully.")
+          PY
+
+      - name: Remove conflicting adaptive icons
+        run: |
+          rm -f app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
+
+      - name: Create local.properties
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Verify project
+        run: |
+          echo "=== PROJECT FILES ==="
+          ls -la
+
+          echo "=== APP FILES ==="
+          ls -la app
+
+          echo "=== JAVA ==="
+          java -version
+
+          echo "=== GRADLE ==="
+          gradle --version
+
       - name: Build debug APK
         run: |
           set -o pipefail
-          if [ -x ./gradlew ]; then
-            CMD="./gradlew assembleDebug --no-daemon --console=plain"
+
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+
+            ./gradlew assembleDebug \
+              --stacktrace \
+              --no-daemon \
+              --console=plain \
+              2>&1 | tee build.log
           else
-            CMD="gradle assembleDebug --no-daemon --console=plain"
+            gradle assembleDebug \
+              --stacktrace \
+              --no-daemon \
+              --console=plain \
+              2>&1 | tee build.log
           fi
-          $CMD 2>&1 | tee build.log
-          STATUS=${PIPESTATUS[0]}
-          if [ "$STATUS" -ne 0 ]; then
-            echo "=== FIRST FAILURES ==="
-            grep -nE "(> Task .* FAILED|FAILURE:|Execution failed for task|^e: |AAPT:|error:)" build.log | head -n 40 || true
-            exit "$STATUS"
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          if [ -f build.log ]; then
+            echo "========== BUILD ERRORS =========="
+
+            grep -n -i -E \
+              "error:|FAILED|FAILURE:|Execution failed|What went wrong|Caused by:" \
+              build.log | head -n 100 || true
+
+            echo "========== LAST 150 LINES =========="
+
+            tail -n 150 build.log
           fi
+
       - name: Verify APK output
-        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
-      - uses: actions/upload-artifact@v4
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK was not generated."
+            exit 1
+          fi
+
+          ls -lh "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: NeBoosterPlus-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
