@@ -45,10 +45,12 @@ jobs:
       - name: Build debug APK
         run: |
           if [ -x ./gradlew ]; then
-            ./gradlew assembleDebug --no-daemon --console=plain
+            ./gradlew assembleDebug --no-daemon --stacktrace
           else
-            gradle assembleDebug --no-daemon --console=plain
+            gradle assembleDebug --no-daemon --stacktrace
           fi
+      - name: Verify APK output
+        run: ls -lh app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
           name: NeBoosterPlus-apk
