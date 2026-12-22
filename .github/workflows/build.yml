@@ -1,144 +1,199 @@
 
-name: Build and Release NeBoostPlus
+name: Build and Publish NeBoostPlus
 
 on:
   push:
-    branches:
-      - main
-      - master
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
-concurrency:
-  group: neboostplus-build
-  cancel-in-progress: false
-
 jobs:
   build:
-    name: Build NeBoostPlus DEBUG APK
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
       - name: Checkout Repository
         uses: actions/checkout@v5
 
-      # 2. Install Node.js
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: '22'
-
-      # 3. Install Java
       - name: Setup Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      # 4. Setup Android SDK
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.13'
+
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
-      # 5. Install Android SDK components
-      - name: Install Android Components
+      - name: Install Android SDK
         run: |
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
-      # 6. Check repository and website
-      - name: Validate Repository
-        shell: bash
-        run: |
-          echo "Checking repository..."
-
-          if [ -f index.html ]; then
-            echo "Website found in repository root."
-            echo "SOURCE=root" >> "$GITHUB_ENV"
-
-          elif [ -f docs/index.html ]; then
-            echo "Website found in docs folder."
-            echo "SOURCE=docs" >> "$GITHUB_ENV"
-
-          else
-            echo "ERROR: index.html not found."
-            echo "Expected index.html or docs/index.html."
-            exit 1
-          fi
-
-          if [ ! -f Logo.png ]; then
-            echo "WARNING: Logo.png not found in repository root."
-          fi
-
-      # 7. Prepare website files
       - name: Prepare Website
         run: |
-          mkdir -p www
+          mkdir -p app/src/main/assets/www
 
-          if [ "$SOURCE" = "root" ]; then
+          if [ -f index.html ]; then
             rsync -a \
               --exclude='.git' \
               --exclude='.github' \
-              --exclude='node_modules' \
-              --exclude='android' \
-              --exclude='www' \
+              --exclude='app' \
               --exclude='release' \
-              ./ www/
-          else
-            cp -a docs/. www/
-          fi
+              --exclude='node_modules' \
+              ./ app/src/main/assets/www/
 
-          if [ ! -f www/index.html ]; then
-            echo "ERROR: Website preparation failed."
+          elif [ -f docs/index.html ]; then
+            cp -a docs/. app/src/main/assets/www/
+
+          else
+            echo "ERROR: index.html not found!"
             exit 1
           fi
 
-      # 8. Prepare Capacitor
-      - name: Install Capacitor
+      - name: Arrange Android Project
         run: |
-          if [ ! -f package.json ]; then
-            npm init -y
-          fi
+          mkdir -p app/src/main/java/com/neboostplus/app
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/mipmap-mdpi
+          mkdir -p app/src/main/res/mipmap-hdpi
+          mkdir -p app/src/main/res/mipmap-xhdpi
+          mkdir -p app/src/main/res/mipmap-xxhdpi
+          mkdir -p app/src/main/res/mipmap-xxxhdpi
+          mkdir -p app/src/main/res/values
 
-          npm install --no-audit --no-fund \
-            @capacitor/core@6 \
-            @capacitor/cli@6 \
-            @capacitor/android@6
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'NeBoostPlus'
+          include ':app'
+          EOF
 
-      # 9. Generate Android project
-      - name: Create Android Project
-        run: |
-          npx cap init NeBoostPlus com.neboostplus.app \
-            --web-dir=www
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.6.1' apply false
+          }
+          EOF
 
-          npx cap add android
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
 
-      # 10. Set application name
-      - name: Configure App Name
-        run: |
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
+          android {
+              namespace 'com.neboostplus.app'
+              compileSdk 34
 
-          path = "android/app/src/main/res/values/strings.xml"
-          tree = ET.parse(path)
-          root = tree.getroot()
+              defaultConfig {
+                  applicationId 'com.neboostplus.app'
+                  minSdk 23
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
 
-          app_name = root.find("./string[@name='app_name']")
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
 
-          if app_name is None:
-              app_name = ET.SubElement(root, "string", name="app_name")
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+              <string name="app_name">NeBoostPlus</string>
+          </resources>
+          EOF
 
-          app_name.text = "NeBoostPlus"
-          tree.write(path, encoding="utf-8", xml_declaration=True)
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-          print("Application name configured.")
-          PY
+              <uses-permission android:name="android.permission.INTERNET"/>
 
-      # 11. Generate launcher icons
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:icon="@mipmap/ic_launcher"
+                  android:usesCleartextTraffic="false"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/neboostplus/app/MainActivity.java <<'EOF'
+          package com.neboostplus.app;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+
+          public class MainActivity extends Activity {
+
+              private WebView webView;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  webView = new WebView(this);
+
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient());
+
+                  setContentView(webView);
+                  webView.loadUrl("file:///android_asset/www/index.html");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+
       - name: Configure Logo
         run: |
           if [ -f Logo.png ]; then
@@ -155,105 +210,50 @@ jobs:
               density="${item%%:*}"
               size="${item##*:}"
 
-              DIR="android/app/src/main/res/mipmap-$density"
-              mkdir -p "$DIR"
-
               convert Logo.png \
                 -resize "${size}x${size}" \
                 -gravity center \
                 -background none \
                 -extent "${size}x${size}" \
-                "$DIR/ic_launcher.png"
-
-              cp "$DIR/ic_launcher.png" \
-                "$DIR/ic_launcher_round.png"
+                "app/src/main/res/mipmap-$density/ic_launcher.png"
             done
-
-            rm -f \
-              android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml \
-              android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
-
-            echo "NeBoostPlus logo configured."
           else
-            echo "Using default Capacitor launcher icon."
+            echo "ERROR: Logo.png missing from repository root."
+            exit 1
           fi
 
-      # 12. Synchronize website and Android
-      - name: Sync Android Project
-        run: |
-          npx cap sync android
-
-      # 13. Validate Android project
-      - name: Check Android Project
-        run: |
-          test -f android/gradlew
-          test -f android/app/build.gradle
-          test -f android/app/src/main/AndroidManifest.xml
-
-          echo "Android project validation successful."
-
-      # 14. Build DEBUG APK
       - name: Build DEBUG APK
-        working-directory: android
         run: |
-          chmod +x gradlew
+          gradle --no-daemon assembleDebug
 
-          ./gradlew \
-            --no-daemon \
-            --stacktrace \
-            assembleDebug
-
-      # 15. Verify and prepare APK
-      - name: Prepare APK
-        shell: bash
+      - name: Verify APK
         run: |
-          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -f "$APK" ]; then
-            echo "ERROR: Debug APK was not generated."
-
-            find android -type f -name "*.apk"
-
+            echo "ERROR: Debug APK not generated."
             exit 1
           fi
 
           mkdir -p release
           cp "$APK" release/NeBoostPlus.apk
 
-          echo "APK successfully generated:"
           ls -lh release/NeBoostPlus.apk
 
-      # 16. Upload downloadable artifact
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NeBoostPlus-DEBUG
+          name: NeBoostPlus
           path: release/NeBoostPlus.apk
-          if-no-files-found: error
           retention-days: 30
 
-      # 17. Generate unique release tag
-      - name: Generate Release Tag
-        id: tag
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "tag=v$(date -u +'%Y.%m.%d')-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-
-      # 18. Publish GitHub Release
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: NeBoostPlus DEBUG ${{ steps.tag.outputs.tag }}
-          body: |
-            # NeBoostPlus
-
-            Automatically generated Android DEBUG APK.
-
-            Application: NeBoostPlus
-            Package: com.neboostplus.app
-            Build: Debug
-
-            Download NeBoostPlus.apk below.
-          files: release/NeBoostPlus.apk
-          make_latest: true
-          fail_on_unmatched_files: true
+          gh release create \
+            "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
+            release/NeBoostPlus.apk \
+            --target "$GITHUB_SHA" \
+            --title "NeBoostPlus Build ${GITHUB_RUN_NUMBER}" \
+            --notes "Automatically built NeBoostPlus DEBUG APK."
