@@ -1,10 +1,11 @@
 
-name: Build and Publish NeBooster+
+name: Build NeBoostPlus APK
 
 on:
   push:
     branches:
       - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -12,458 +13,61 @@ permissions:
 
 jobs:
   build:
-    name: Build NeBooster+
+    name: Build and Release NeBoostPlus
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout
       - name: Checkout Repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@v4
 
-      # 2. Java
       - name: Setup Java
-        uses: actions/setup-java@v6.3.0
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Gradle
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6.5.0
-        with:
-          gradle-version: '9.6.0'
-
-      # 4. Inspect files
-      - name: Inspect Repository
-        shell: bash
-        run: |
-          echo "Repository structure:"
-          find . -maxdepth 4 -type f \
-            ! -path "./.git/*" \
-            ! -path "./.gradle/*" \
-            ! -path "*/build/*" \
-            | sort
-
-      # 5. Arrange project
-      - name: Prepare Android Project
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-
-          SRC="app/src/main"
-          JAVA_DIR="$SRC/java"
-
-          mkdir -p "$JAVA_DIR"
-          mkdir -p "$SRC/res/drawable"
-          mkdir -p "$SRC/res/values"
-          mkdir -p "$SRC/res/xml"
-
-          # Detect whether a real Gradle app module already exists.
-          if [ -f app/build.gradle ] || [ -f app/build.gradle.kts ]; then
-            echo "USE_WRAPPER=true" >> "$GITHUB_ENV"
-          else
-            echo "USE_WRAPPER=false" >> "$GITHUB_ENV"
-          fi
-
-          # Locate MainActivity.kt
-          MAIN=$(find . -type f \
-            -name "MainActivity.kt" \
-            ! -path "./.git/*" \
-            ! -path "./.gradle/*" \
-            ! -path "*/build/*" \
-            -print -quit)
-
-          if [ -z "$MAIN" ]; then
-            echo "::error::MainActivity.kt was not found."
-            exit 1
-          fi
-
-          echo "Main activity: $MAIN"
-
-          # Read Kotlin package declaration.
-          PKG=$(sed -nE \
-            's/^[[:space:]]*package[[:space:]]+([A-Za-z_][A-Za-z0-9_.]*).*$/\1/p' \
-            "$MAIN" | head -n 1 || true)
-
-          if [ -z "$PKG" ]; then
-            PKG="com.example.nebooster"
-          fi
-
-          echo "Android package: $PKG"
-
-          # Copy source files while preserving package directories.
-          copy_source() {
-            local FILE="$1"
-            local FILE_PKG
-            local DEST_DIR
-            local DEST
-
-            FILE_PKG=$(sed -nE \
-              's/^[[:space:]]*package[[:space:]]+([A-Za-z_][A-Za-z0-9_.]*).*$/\1/p' \
-              "$FILE" | head -n 1 || true)
-
-            if [[ "$FILE_PKG" == "" ]]; then
-              FILE_PKG="$PKG"
-            fi
-
-            DEST_DIR="$JAVA_DIR/${FILE_PKG//.//}"
-            mkdir -p "$DEST_DIR"
-
-            DEST="$DEST_DIR/$(basename "$FILE")"
-
-            if grep -Eq '^[[:space:]]*package[[:space:]]+' "$FILE"; then
-              cp "$FILE" "$DEST"
-            else
-              case "$FILE" in
-                *.kt)
-                  {
-                    echo "package $FILE_PKG"
-                    echo
-                    cat "$FILE"
-                  } > "$DEST"
-                  ;;
-                *.java)
-                  {
-                    echo "package $FILE_PKG;"
-                    echo
-                    cat "$FILE"
-                  } > "$DEST"
-                  ;;
-              esac
-            fi
-          }
-
-          # Move root-level Kotlin and Java source files.
-          if [[ "$MAIN" != "./$SRC/"* ]]; then
-            copy_source "$MAIN"
-          fi
-
-          while IFS= read -r -d '' FILE; do
-            copy_source "$FILE"
-          done < <(
-            find . -maxdepth 1 -type f \
-              \( -name "*.kt" -o -name "*.java" \) \
-              -print0
-          )
-
-          # Find AndroidManifest.xml.
-          if [ -f "$SRC/AndroidManifest.xml" ]; then
-            MANIFEST="$SRC/AndroidManifest.xml"
-          else
-            MANIFEST=$(find . -type f \
-              -name "AndroidManifest.xml" \
-              ! -path "./.git/*" \
-              ! -path "*/build/*" \
-              -print -quit)
-          fi
-
-          if [ -z "$MANIFEST" ]; then
-            echo "::error::AndroidManifest.xml was not found."
-            exit 1
-          fi
-
-          if [ "$MANIFEST" != "$SRC/AndroidManifest.xml" ]; then
-            cp "$MANIFEST" "$SRC/AndroidManifest.xml"
-          fi
-
-          # Find logo. Accept the new and previous filenames.
-          if [ -f "Logo.png" ]; then
-            LOGO="Logo.png"
-          elif [ -f "logo.png" ]; then
-            LOGO="logo.png"
-          elif [ -f "AutoClicker.png" ]; then
-            LOGO="AutoClicker.png"
-          else
-            LOGO=$(find . -type f \
-              \( -name "Logo.png" -o -name "logo.png" -o -name "AutoClicker.png" \) \
-              ! -path "./.git/*" \
-              ! -path "*/build/*" \
-              -print -quit)
-          fi
-
-          if [ -z "$LOGO" ]; then
-            echo "::error::Logo.png was not found."
-            exit 1
-          fi
-
-          cp "$LOGO" "$SRC/res/drawable/logo.png"
-          echo "App logo prepared."
-
-          # Copy accessibility XML if provided.
-          ACC=$(find . -type f \
-            -name "acc.xml" \
-            ! -path "./.git/*" \
-            ! -path "*/build/*" \
-            -print -quit || true)
-
-          if [ -n "$ACC" ] && [ "$ACC" != "./$SRC/res/xml/acc.xml" ]; then
-            cp "$ACC" "$SRC/res/xml/acc.xml"
-          fi
-
-          # Preserve an existing strings.xml if available.
-          if [ ! -f "$SRC/res/values/strings.xml" ] && [ -f strings.xml ]; then
-            cp strings.xml "$SRC/res/values/strings.xml"
-          fi
-
-          # Configure app name and launcher icon.
-          python3 - <<'PY'
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-
-          base = Path("app/src/main")
-          android_ns = "http://schemas.android.com/apk/res/android"
-
-          ET.register_namespace("android", android_ns)
-
-          manifest = base / "AndroidManifest.xml"
-          tree = ET.parse(manifest)
-          root = tree.getroot()
-
-          # Gradle namespace is configured in build.gradle.
-          root.attrib.pop("package", None)
-
-          application = root.find("application")
-          if application is None:
-              application = ET.SubElement(root, "application")
-
-          application.set(
-              f"{{{android_ns}}}label",
-              "@string/app_name"
-          )
-          application.set(
-              f"{{{android_ns}}}icon",
-              "@drawable/logo"
-          )
-          application.set(
-              f"{{{android_ns}}}roundIcon",
-              "@drawable/logo"
-          )
-
-          tree.write(
-              manifest,
-              encoding="utf-8",
-              xml_declaration=True
-          )
-
-          # Create or update strings.xml.
-          values = base / "res/values"
-          values.mkdir(parents=True, exist_ok=True)
-
-          strings_file = values / "strings.xml"
-
-          if strings_file.exists():
-              strings_tree = ET.parse(strings_file)
-              strings_root = strings_tree.getroot()
-          else:
-              strings_root = ET.Element("resources")
-              strings_tree = ET.ElementTree(strings_root)
-
-          app_name = None
-
-          for item in strings_root.findall("string"):
-              if item.get("name") == "app_name":
-                  app_name = item
-                  break
-
-          if app_name is None:
-              app_name = ET.SubElement(
-                  strings_root,
-                  "string",
-                  {"name": "app_name"}
-              )
-
-          app_name.text = "NeBooster+"
-
-          strings_tree.write(
-              strings_file,
-              encoding="utf-8",
-              xml_declaration=True
-          )
-
-          print("Manifest and app name configured.")
-          PY
-
-          # Create Gradle settings only if missing.
-          if [ ! -f settings.gradle ] && [ ! -f settings.gradle.kts ]; then
-            cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-
-          rootProject.name = 'NeBoosterPlus'
-          include ':app'
-          EOF
-          fi
-
-          # Create root Gradle configuration only if missing.
-          if [ ! -f build.gradle ] && [ ! -f build.gradle.kts ]; then
-            cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '9.4.1' apply false
-          }
-          EOF
-          fi
-
-          # Create Android app configuration only if missing.
-          if [ ! -f app/build.gradle ] && [ ! -f app/build.gradle.kts ]; then
-            cat > app/build.gradle <<EOF
-          plugins {
-              id 'com.android.application'
-          }
-
-          android {
-              namespace '$PKG'
-              compileSdk 36
-
-              defaultConfig {
-                  applicationId '$PKG'
-                  minSdk 26
-                  targetSdk 35
-                  versionCode 1
-                  versionName '1.0'
-              }
-          }
-
-          dependencies {
-              implementation 'androidx.core:core-ktx:1.19.1'
-              implementation 'androidx.appcompat:appcompat:1.8.0'
-              implementation 'androidx.activity:activity-ktx:1.13.0'
-              implementation 'com.google.android.material:material:1.14.0'
-          }
-          EOF
-          fi
-
-          # AndroidX configuration.
-          if [ ! -f gradle.properties ]; then
-            cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          android.nonTransitiveRClass=true
-          EOF
-          fi
-
-          echo "Project preparation completed."
-
-      # 6. Android SDK
       - name: Setup Android SDK
-        shell: bash
+        uses: android-actions/setup-android@v3
+
+      - name: Prepare Gradle
         run: |
-          set -Eeuo pipefail
-
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-
-          if [ -z "$SDK_ROOT" ]; then
-            echo "::error::Android SDK location not found."
+          if [ ! -f gradlew ]; then
+            echo "Gradle wrapper not found!"
             exit 1
           fi
+          chmod +x gradlew
 
-          SDKMANAGER="$(command -v sdkmanager || true)"
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug
 
-          if [ -z "$SDKMANAGER" ]; then
-            CANDIDATE="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-
-            if [ -x "$CANDIDATE" ]; then
-              SDKMANAGER="$CANDIDATE"
-            fi
-          fi
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "::error::Android sdkmanager not found."
-            exit 1
-          fi
-
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-
-          printf 'sdk.dir=%s\n' "$SDK_ROOT" > local.properties
-
-          # Accept SDK licenses.
-          set +o pipefail
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
-          set -o pipefail
-
-          # Install required Android platform and build tools.
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
-
-          echo "Android SDK configured."
-
-      # 7. Build APK
-      - name: Build APK
-        shell: bash
+      - name: Find and Rename APK
         run: |
-          set -Eeuo pipefail
+          APK=$(find . -type f -path "*/build/outputs/apk/debug/*.apk" | head -n 1)
 
-          echo "Building NeBooster+..."
-
-          if [[ "$USE_WRAPPER" == "true" && -f "./gradlew" ]]; then
-            chmod +x ./gradlew
-
-            ./gradlew \
-              --no-daemon \
-              --stacktrace \
-              --warning-mode all \
-              :app:assembleDebug
-          else
-            gradle \
-              --no-daemon \
-              --stacktrace \
-              --warning-mode all \
-              :app:assembleDebug
-          fi
-
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -s "$APK" ]; then
-            echo "::error::APK was not generated."
+          if [ -z "$APK" ]; then
+            echo "APK build failed: no APK found."
             exit 1
           fi
 
           mkdir -p release
+          cp "$APK" release/NeBoostPlus.apk
 
-          cp "$APK" "release/NeBooster+.apk"
-
-          echo "APK successfully generated:"
-          ls -lh "release/NeBooster+.apk"
-
-          echo "SHA256:"
-          sha256sum "release/NeBooster+.apk"
-
-      # 8. Upload APK artifact
-      - name: Upload APK
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: NeBooster+
-          path: release/NeBooster+.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      # 9. Publish GitHub release
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+      - name: Generate Release Tag
+        id: tag
         run: |
-          set -Eeuo pipefail
+          echo "tag=v$(date -u +'%Y.%m.%d')-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
-          TAG="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: NeBoostPlus ${{ steps.tag.outputs.tag }}
+          body: |
+            # NeBoostPlus
 
-          gh release create "$TAG" \
-            "release/NeBooster+.apk" \
-            --target "$GITHUB_SHA" \
-            --title "NeBooster+ Build ${GITHUB_RUN_NUMBER}" \
-            --notes "Automatically built NeBooster+ APK."
+            Automatically generated Android APK.
 
-          echo "GitHub Release published."
+            Download NeBoostPlus.apk below.
+          files: release/NeBoostPlus.apk
+          make_latest: true
+          fail_on_unmatched_files: true
