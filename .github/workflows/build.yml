@@ -23,63 +23,93 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.13'
+          gradle-version: '8.7'
 
-      - name: Arrange project files
+      - name: Prepare Android project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          SRC=app/src/main
+          mkdir -p app/src/main/java/com/example/fpsboost
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/values
 
-          mkdir -p "$SRC/java/com/example/tappilot" "$SRC/res/drawable" "$SRC/res/values" "$SRC/res/xml"
+          cp MainActivity.kt app/src/main/java/com/example/fpsboost/
+          cp HealthMonitor.kt app/src/main/java/com/example/fpsboost/
+          cp Logo.png app/src/main/res/drawable/icon.png
 
-          find_file() {
-            local file
-            file=$(find . -type f -name "$1" \
-              -not -path './.git/*' \
-              -not -path './app/build/*' \
-              -print -quit)
+          cat > app/src/main/res/values/strings.xml <<'EOF'
+          <resources>
+              <string name="app_name">NeBoostPlus</string>
+          </resources>
+          EOF
 
-            if [ -z "$file" ]; then
-              echo "ERROR: Missing required file: $1" >&2
-              exit 1
-            fi
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
-            echo "$file"
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@drawable/icon"
+                  android:theme="@android:style/Theme.DeviceDefault">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.6.1" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          EOF
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
           }
 
-          cp "$(find_file MainActivity.java)" "$SRC/java/com/example/tappilot/"
-          cp "$(find_file ClickService.java)" "$SRC/java/com/example/tappilot/"
-          cp "$(find_file AndroidManifest.xml)" "$SRC/"
-          cp "$(find_file strings.xml)" "$SRC/res/values/"
-          cp "$(find_file acc.xml)" "$SRC/res/xml/"
-
-          echo '<resources><string name="app_name">NeBoostPlus</string></resources>' > "$SRC/res/values/name.xml"
-
-          cp "$(find_file Logo.png)" "$SRC/res/drawable/icon.png"
-
-          cat > app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' }
           android {
-            namespace 'com.example.tappilot'
-            compileSdk 34
-            defaultConfig {
-              applicationId 'com.example.tappilot'
-              minSdk 26
-              targetSdk 34
-              versionCode 1
-              versionName '1.0'
-            }
-            compileOptions {
-              sourceCompatibility JavaVersion.VERSION_17
-              targetCompatibility JavaVersion.VERSION_17
-            }
+              namespace = "com.example.fpsboost"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.example.fpsboost"
+                  minSdk = 30
+                  targetSdk = 34
+                  versionCode = 2
+                  versionName = "2.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
           }
           EOF
 
       - name: Build APK
         run: |
+          set -euo pipefail
           gradle assembleDebug
           mkdir -p release
           cp app/build/outputs/apk/debug/app-debug.apk release/NeBoostPlus.apk
@@ -96,4 +126,4 @@ jobs:
           gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" release/NeBoostPlus.apk \
             --target "$GITHUB_SHA" \
             --title "NeBoostPlus Build ${GITHUB_RUN_NUMBER}" \
-            --notes "Automatically built NeBoostPlus APK."
+            --notes "Automatically built NeBoostPlus debug APK."
