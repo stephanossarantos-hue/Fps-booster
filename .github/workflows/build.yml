@@ -3,6 +3,9 @@ on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -37,13 +40,8 @@ jobs:
           EOF
       - name: Remove adaptive XML icons so PNG mipmaps take precedence
         run: rm -f app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml
-      - name: Verify generated mipmaps
-        run: file app/src/main/res/mipmap-*/ic_launcher*.png
-      - name: Ensure Android SDK path
-        run: |
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "sdk.dir=$SDK_DIR" > local.properties
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+      - name: Ensure local.properties
+        run: echo "sdk.dir=${ANDROID_HOME}" > local.properties
       - name: Build debug APK
         run: |
           set -o pipefail
@@ -55,8 +53,8 @@ jobs:
           $CMD 2>&1 | tee build.log
           STATUS=${PIPESTATUS[0]}
           if [ "$STATUS" -ne 0 ]; then
-            echo "=== FIRST ERRORS ==="
-            grep -nE "(^e: |FAILURE:|Execution failed for task|AAPT:|error:)" build.log | head -n 30 || true
+            echo "=== FIRST FAILURES ==="
+            grep -nE "(> Task .* FAILED|FAILURE:|Execution failed for task|^e: |AAPT:|error:)" build.log | head -n 40 || true
             exit "$STATUS"
           fi
       - name: Verify APK output
@@ -65,4 +63,3 @@ jobs:
         with:
           name: NeBoosterPlus-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-concurrency:
