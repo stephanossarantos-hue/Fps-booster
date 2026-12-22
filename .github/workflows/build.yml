@@ -46,10 +46,18 @@ jobs:
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
       - name: Build debug APK
         run: |
+          set -o pipefail
           if [ -x ./gradlew ]; then
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            CMD="./gradlew assembleDebug --no-daemon --console=plain"
           else
-            gradle assembleDebug --no-daemon --stacktrace
+            CMD="gradle assembleDebug --no-daemon --console=plain"
+          fi
+          $CMD 2>&1 | tee build.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            echo "=== FIRST ERRORS ==="
+            grep -nE "(^e: |FAILURE:|Execution failed for task|AAPT:|error:)" build.log | head -n 30 || true
+            exit "$STATUS"
           fi
       - name: Verify APK output
         run: ls -lh app/build/outputs/apk/debug/app-debug.apk
@@ -57,3 +65,4 @@ jobs:
         with:
           name: NeBoosterPlus-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+concurrency:
