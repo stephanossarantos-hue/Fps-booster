@@ -2,7 +2,8 @@ name: Build and Publish NeBooster+
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -13,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v5
 
       - name: Setup Java
@@ -27,7 +28,16 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Find and Arrange Project Files
+      - name: Inspect Project Files
+        shell: bash
+        run: |
+          echo "Repository files:"
+          find . -type f \
+            ! -path "./.git/*" \
+            ! -path "./.gradle/*" \
+            | sort
+
+      - name: Arrange Project Files
         shell: bash
         run: |
           set -e
@@ -37,43 +47,67 @@ jobs:
 
           mkdir -p "$JAVA_DIR"
           mkdir -p "$SRC/res/drawable"
+          mkdir -p "$SRC/res/mipmap-hdpi"
           mkdir -p "$SRC/res/values"
           mkdir -p "$SRC/res/xml"
 
-          find_file() {
-            local filename="$1"
-            local destination="$2"
+          find_source() {
+            NAME="$1"
+            DEST="$2"
 
-            local found
-            found=$(find . \
-              -type f \
-              -name "$filename" \
-              ! -path "./app/build/*" \
+            FILE=$(find . -type f \
+              -name "$NAME" \
               ! -path "./.git/*" \
+              ! -path "./app/build/*" \
               -print -quit)
 
-            if [ -z "$found" ]; then
-              echo "ERROR: Cannot find $filename"
+            if [ -z "$FILE" ]; then
+              echo "ERROR: Missing $NAME"
+              echo "Check the Inspect Project Files step."
               exit 1
             fi
 
-            echo "Found $filename at $found"
-            cp "$found" "$destination"
+            echo "Copying $FILE"
+            cp "$FILE" "$DEST"
           }
 
-          find_file MainActivity.java "$JAVA_DIR/MainActivity.java"
-          find_file ClickService.java "$JAVA_DIR/ClickService.java"
-          find_file AndroidManifest.xml "$SRC/AndroidManifest.xml"
-          find_file strings.xml "$SRC/res/values/strings.xml"
-          find_file acc.xml "$SRC/res/xml/acc.xml"
-          find_file Logo.png "$SRC/res/drawable/logo.png"
+          # Find Java or Kotlin source files
+          MAIN=$(find . -type f \
+            \( -name "MainActivity.java" -o -name "MainActivity.kt" \) \
+            ! -path "./.git/*" \
+            ! -path "./app/build/*" \
+            -print -quit)
 
-          cat > "$SRC/res/values/name.xml" <<'EOF'
-          <resources>
-              <string name="app_name">NeBooster+</string>
-          </resources>
-          EOF
+          if [ -z "$MAIN" ]; then
+            echo "ERROR: MainActivity.java or MainActivity.kt was not found."
+            exit 1
+          fi
 
+          echo "Found main activity: $MAIN"
+          cp "$MAIN" "$JAVA_DIR/"
+
+          SERVICE=$(find . -type f \
+            \( -name "ClickService.java" -o -name "ClickService.kt" \) \
+            ! -path "./.git/*" \
+            ! -path "./app/build/*" \
+            -print -quit)
+
+          if [ -n "$SERVICE" ]; then
+            echo "Found service: $SERVICE"
+            cp "$SERVICE" "$JAVA_DIR/"
+          else
+            echo "No ClickService source found."
+          fi
+
+          find_source AndroidManifest.xml "$SRC/AndroidManifest.xml"
+          find_source strings.xml "$SRC/res/values/strings.xml"
+          find_source acc.xml "$SRC/res/xml/acc.xml"
+          find_source Logo.png "$SRC/res/drawable/logo.png"
+
+          echo "Project files arranged."
+
+      - name: Configure App
+        run: |
           cat > app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
@@ -98,8 +132,6 @@ jobs:
           }
           EOF
 
-          echo "Project files arranged successfully."
-
       - name: Build APK
         run: |
           gradle assembleDebug
@@ -109,13 +141,13 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk \
              release/NeBooster+.apk
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v6
         with:
           name: NeBooster+
           path: release/NeBooster+.apk
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
