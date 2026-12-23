@@ -126,6 +126,12 @@ jobs:
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
+
+              packaging {
+                  resources {
+                      excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+                  }
+              }
           }
 
           dependencies {
@@ -185,11 +191,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          gradle \
-            --no-daemon \
-            --refresh-dependencies \
-            :app:assembleDebug \
-            --stacktrace
+          if ! gradle \
+              --no-daemon \
+              :app:assembleDebug \
+              --stacktrace 2>&1 | tee build.log
+          then
+            # Show the real error on the run's Summary page
+            ERR=$(grep -E -A 12 '^\* What went wrong|^e: ' build.log | head -n 30 || true)
+            printf '### Build error\n```\n%s\n```\n' "$ERR" >> "$GITHUB_STEP_SUMMARY"
+            ERR=${ERR//'%'/'%25'}
+            ERR=${ERR//$'\n'/'%0A'}
+            echo "::error title=Build error::$ERR"
+            exit 1
+          fi
 
           test -f app/build/outputs/apk/debug/app-debug.apk
 
