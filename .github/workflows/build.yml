@@ -129,7 +129,11 @@ jobs:
 
               packaging {
                   resources {
-                      excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+                      excludes += setOf(
+                          "META-INF/LICENSE*",
+                          "META-INF/NOTICE*",
+                          "META-INF/versions/*/OSGI-INF/MANIFEST.MF"
+                      )
                   }
               }
           }
