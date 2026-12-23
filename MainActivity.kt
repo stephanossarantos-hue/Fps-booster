@@ -41,9 +41,11 @@ class MainActivity : Activity() {
     private lateinit var healthMonitor: HealthMonitor
     private lateinit var wirelessDebugManager: WirelessDebugManager
     private lateinit var wirelessStatus: TextView
+    private lateinit var pairingCodeInput: EditText
 
     private var packages = listOf<String>()
     private var lock120Enabled = false
+    private var pairingInProgress = false
 
     private val prefs by lazy {
         getSharedPreferences("original", MODE_PRIVATE)
@@ -53,7 +55,10 @@ class MainActivity : Activity() {
         getSharedPreferences("game_fps_profiles", MODE_PRIVATE)
     }
 
-    private val keys = listOf("peak_refresh_rate", "min_refresh_rate")
+    private val keys = listOf(
+        "peak_refresh_rate",
+        "min_refresh_rate"
+    )
 
     private val liveHandler = Handler(Looper.getMainLooper())
 
@@ -63,6 +68,14 @@ class MainActivity : Activity() {
 
             if (lock120Enabled) {
                 applyPreferredWindowRate(120f)
+            }
+
+            if (::wirelessDebugManager.isInitialized &&
+                wirelessDebugManager.getState() ==
+                WirelessDebugState.CONNECTED &&
+                !wirelessDebugManager.hasConnection()
+            ) {
+                wirelessStatus.text = "ADB connection lost."
             }
 
             liveHandler.postDelayed(this, 2000L)
@@ -89,58 +102,60 @@ class MainActivity : Activity() {
             box.addView(this)
         }
 
-        fun button(text: String, action: () -> Unit) =
-            Button(this).apply {
+        fun button(
+            text: String,
+            action: () -> Unit
+        ) = Button(this).apply {
 
-                this.text = text
-                setOnClickListener { action() }
-                isAllCaps = false
-                textSize = 17f
-                setTextColor(Color.WHITE)
+            this.text = text
+            setOnClickListener { action() }
+            isAllCaps = false
+            textSize = 17f
+            setTextColor(Color.WHITE)
 
-                val shape = GradientDrawable(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(
-                        Color.rgb(91, 33, 182),
-                        Color.rgb(8, 145, 178)
-                    )
-                ).apply {
-                    cornerRadius = 36f
-                }
-
-                background = RippleDrawable(
-                    ColorStateList.valueOf(Color.WHITE),
-                    shape,
-                    null
+            val shape = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(
+                    Color.rgb(91, 33, 182),
+                    Color.rgb(8, 145, 178)
                 )
-
-                stateListAnimator = null
-
-                layoutParams = LinearLayout.LayoutParams(
-                    -1,
-                    -2
-                ).apply {
-                    setMargins(0, 10, 0, 10)
-                }
-
-                setOnTouchListener { view, event ->
-                    val pressed =
-                        event.action == MotionEvent.ACTION_DOWN ||
-                        event.action == MotionEvent.ACTION_MOVE
-
-                    val scale = if (pressed) 0.95f else 1f
-
-                    view.animate()
-                        .scaleX(scale)
-                        .scaleY(scale)
-                        .setDuration(100)
-                        .start()
-
-                    false
-                }
-
-                box.addView(this)
+            ).apply {
+                cornerRadius = 36f
             }
+
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.WHITE),
+                shape,
+                null
+            )
+
+            stateListAnimator = null
+
+            layoutParams = LinearLayout.LayoutParams(
+                -1,
+                -2
+            ).apply {
+                setMargins(0, 10, 0, 10)
+            }
+
+            setOnTouchListener { view, event ->
+                val pressed =
+                    event.action == MotionEvent.ACTION_DOWN ||
+                    event.action == MotionEvent.ACTION_MOVE
+
+                val scale = if (pressed) 0.95f else 1f
+
+                view.animate()
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .setDuration(100)
+                    .start()
+
+                false
+            }
+
+            box.addView(this)
+        }
 
         fun input(
             hintText: String,
@@ -371,11 +386,12 @@ class MainActivity : Activity() {
 
         // Wireless Debugging
 
-        label("Wireless Debugging")
+        label("Wireless ADB")
 
         val wirelessDescription = TextView(this).apply {
-            text = "Enable Wireless Debugging in Android Developer Options. " +
-                "Then enter the pairing details shown by Android."
+            text = "Enable Wireless Debugging in Developer Options. " +
+                "Open 'Pair device with pairing code' on Android, " +
+                "then enter the six-digit code below."
             textSize = 14f
             setTextColor(Color.rgb(203, 213, 225))
             setPadding(0, 0, 0, 16)
@@ -415,73 +431,72 @@ class MainActivity : Activity() {
             }
         }
 
-        val ipInput = input(
-            "Device IP address",
-            InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_URI
-        )
-
-        val pairingPortInput = input(
-            "Pairing port",
-            InputType.TYPE_CLASS_NUMBER
-        )
-
-        val connectionPortInput = input(
-            "Connection port",
-            InputType.TYPE_CLASS_NUMBER
-        )
-
-        val pairingCodeInput = input(
-            "Six-digit pairing code",
+        pairingCodeInput = input(
+            "Enter six-digit pairing code",
             InputType.TYPE_CLASS_NUMBER or
                 InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        )
+        ).apply {
+            filters = arrayOf(
+                android.text.InputFilter.LengthFilter(6)
+            )
+        }
 
-        button("Validate and Save Pairing Details") {
-
-            val pairingPort =
-                pairingPortInput.text.toString().toIntOrNull()
-
-            val connectionPort =
-                connectionPortInput.text.toString().toIntOrNull()
-
-            if (pairingPort == null || connectionPort == null) {
-                showStatus("Enter valid pairing and connection ports.")
+        button("Pair Device") {
+            if (pairingInProgress) {
+                showStatus("Pairing is already in progress.")
                 return@button
             }
 
-            val details = WirelessDebugDetails(
-                ipAddress = ipInput.text.toString(),
-                pairingPort = pairingPort,
-                connectionPort = connectionPort,
-                pairingCode = pairingCodeInput.text.toString()
-            )
+            val code = pairingCodeInput.text.toString().trim()
 
-            val error =
-                wirelessDebugManager.savePairingDetails(details)
-
-            if (error != null) {
-                showStatus(error)
-            } else {
-                showStatus(
-                    "Pairing details validated and saved. " +
-                        "ADB pairing has not been performed yet."
-                )
+            if (code.length != 6 ||
+                !code.all { it in '0'..'9' }
+            ) {
+                showStatus("Enter the six-digit Android pairing code.")
+                return@button
             }
 
-            refreshWirelessStatus()
+            pairingInProgress = true
+            pairingCodeInput.isEnabled = false
+
+            wirelessStatus.text = "Starting wireless pairing..."
+
+            wirelessDebugManager.pairWithCode(
+                code = code,
+
+                onStatus = { message ->
+                    wirelessStatus.text = message
+                },
+
+                onComplete = { success, message ->
+                    pairingInProgress = false
+                    pairingCodeInput.isEnabled = true
+
+                    wirelessStatus.text =
+                        wirelessDebugManager.getStatusMessage()
+
+                    showStatus(message)
+
+                    if (success) {
+                        pairingCodeInput.text.clear()
+                    }
+                }
+            )
         }
 
-        button("Disconnect / Clear Details") {
-            wirelessDebugManager.disconnect()
+        button("Disconnect Wireless ADB") {
+            if (pairingInProgress) {
+                showStatus(
+                    "Wait for the current pairing attempt to finish."
+                )
+                return@button
+            }
 
-            ipInput.text.clear()
-            pairingPortInput.text.clear()
-            connectionPortInput.text.clear()
+            wirelessDebugManager.disconnect()
             pairingCodeInput.text.clear()
 
             refreshWirelessStatus()
-            showStatus("Saved wireless debugging details cleared.")
+            showStatus("Wireless ADB disconnected.")
         }
 
         // Other Settings
@@ -550,6 +565,16 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         liveHandler.removeCallbacks(liveRunnable)
+    }
+
+    override fun onDestroy() {
+        liveHandler.removeCallbacks(liveRunnable)
+
+        if (::wirelessDebugManager.isInitialized) {
+            wirelessDebugManager.close()
+        }
+
+        super.onDestroy()
     }
 
     private fun refreshWirelessStatus() {
