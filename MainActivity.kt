@@ -372,10 +372,10 @@ class MainActivity : Activity() {
                 val process = Runtime.getRuntime().exec(arrayOf("su", "-c", "$full 2>&1"))
                 val out = process.inputStream.bufferedReader().readText().trim()
                 if (process.waitFor() == 0) {
-                    (if (out.isNotEmpty()) "$out
-" else "") + "Done. Close and reopen the game."
-                } else {
-                    "Root access unavailable or denied. Use standard boost/launch controls."
+    (if (out.isNotEmpty()) "$out\n" else "") +
+        "Done. Close and reopen the game."
+} else {
+    "Root access unavailable or denied. Use standard boost/launch controls."
                 }
             } catch (_: Exception) {
                 "Device is not rooted. Standard health checks and refresh-rate controls still work."
