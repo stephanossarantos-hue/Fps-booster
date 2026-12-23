@@ -1,4 +1,3 @@
-
 name: Build and Publish NeBoostPlus
 
 on:
@@ -29,7 +28,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '8.13'
+          gradle-version: '9.6.0'
 
       - name: Prepare Android project
         shell: bash
@@ -87,22 +86,31 @@ jobs:
           EOF
 
           cat > build.gradle.kts <<'EOF'
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+
+              dependencies {
+                  classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20")
+              }
+          }
+
           plugins {
-              id("com.android.application") version "8.13.0" apply false
-              id("org.jetbrains.kotlin.android") version "2.4.20" apply false
+              id("com.android.application") version "9.4.0" apply false
           }
           EOF
 
           cat > app/build.gradle.kts <<'EOF'
           plugins {
               id("com.android.application")
-              id("org.jetbrains.kotlin.android")
           }
 
           android {
               namespace = "com.example.fpsboost"
 
-              compileSdk = 34
+              compileSdk = 37
 
               defaultConfig {
                   applicationId = "com.example.fpsboost"
@@ -118,18 +126,12 @@ jobs:
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
-
-              kotlin {
-                  compilerOptions {
-                      jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-                  }
-              }
           }
 
           dependencies {
               implementation("com.flyfishxu:kadb:2.1.5")
 
-              implementation("com.flyfishxu:kadb-mdns:2.1.3")
+              implementation("com.flyfishxu:kadb-mdns:2.1.5")
 
               implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
           }
