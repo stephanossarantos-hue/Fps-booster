@@ -3,7 +3,8 @@ name: Build and Publish NeBoostPlus
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -11,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    name: Build APK
     runs-on: ubuntu-latest
 
     steps:
@@ -26,7 +28,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          gradle-version: '9.6.0'
+          gradle-version: '8.13'
 
       - name: Prepare Android project
         shell: bash
@@ -34,13 +36,15 @@ jobs:
           set -euo pipefail
 
           mkdir -p app/src/main/java/com/example/fpsboost
-          mkdir -p app/src/main/res/drawable
           mkdir -p app/src/main/res/values
+
+          test -f MainActivity.kt
+          test -f HealthMonitor.kt
+          test -f WirelessDebugManager.kt
 
           cp MainActivity.kt app/src/main/java/com/example/fpsboost/
           cp HealthMonitor.kt app/src/main/java/com/example/fpsboost/
           cp WirelessDebugManager.kt app/src/main/java/com/example/fpsboost/
-          cp Logo.png app/src/main/res/drawable/icon.png
 
           cat > app/src/main/res/values/strings.xml <<'EOF'
           <resources>
@@ -56,7 +60,6 @@ jobs:
 
               <application
                   android:label="@string/app_name"
-                  android:icon="@drawable/icon"
                   android:theme="@android:style/Theme.DeviceDefault">
 
                   <activity
@@ -75,8 +78,8 @@ jobs:
 
           cat > build.gradle.kts <<'EOF'
           plugins {
-              id("com.android.application") version "9.4.0" apply false
-              id("org.jetbrains.kotlin.android") version "2.4.20" apply false
+              id("com.android.application") version "8.13.0" apply false
+              id("org.jetbrains.kotlin.android") version "2.3.0" apply false
           }
           EOF
 
@@ -118,23 +121,24 @@ jobs:
       - name: Build APK
         run: |
           set -euo pipefail
-
-          gradle assembleDebug
+          gradle assembleDebug --stacktrace
 
           mkdir -p release
           cp app/build/outputs/apk/debug/app-debug.apk release/NeBoostPlus.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v6
         with:
           name: NeBoostPlus
           path: release/NeBoostPlus.apk
+          if-no-files-found: error
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" release/NeBoostPlus.apk \
+          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
+            release/NeBoostPlus.apk \
             --target "$GITHUB_SHA" \
             --title "NeBoostPlus Build ${GITHUB_RUN_NUMBER}" \
-            --notes "Automatically built NeBoostPlus debug APK."
+            --notes "NeBoostPlus debug APK."
