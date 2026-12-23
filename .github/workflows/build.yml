@@ -153,33 +153,12 @@ jobs:
           </resources>
           EOF
 
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          # Use your own manifest (app icon + permission to list apps)
+          sed -n '/</,$p' AndroidManifest.xml > app/src/main/AndroidManifest.xml
 
-              <uses-permission android:name="android.permission.INTERNET" />
-
-              <uses-permission android:name="android.permission.WRITE_SETTINGS" />
-
-              <application
-                  android:label="@string/app_name"
-                  android:theme="@android:style/Theme.DeviceDefault">
-
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-
-                  </activity>
-
-              </application>
-
-          </manifest>
-          EOF
+          # Logo.png is really a JPEG, so it needs the .jpg extension
+          mkdir -p app/src/main/res/drawable-nodpi
+          cp Logo.png app/src/main/res/drawable-nodpi/icon.jpg
 
           echo "Android project preparation completed."
 
