@@ -6,20 +6,27 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
-import java.net.InetAddress
-
-data class WirelessDebugDetails(
-    val ipAddress: String,
-    val pairingPort: Int,
-    val connectionPort: Int,
-    val pairingCode: String
-)
+import com.flyfishxu.kadb.Kadb
+import com.flyfishxu.kadb.cert.KadbCert
+import com.flyfishxu.kadb.cert.KadbPrivateKeyStore
+import com.flyfishxu.kadb.mdns.KadbMdnsAndroid
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
+import java.io.File
 
 enum class WirelessDebugState {
     UNSUPPORTED,
     DISCONNECTED,
     WAITING_FOR_PAIRING,
-    PAIRING_DETAILS_READY,
+    DISCOVERING,
+    PAIRING,
+    CONNECTING,
     CONNECTED,
     ERROR
 }
@@ -28,9 +35,59 @@ class WirelessDebugManager(
     private val activity: Activity
 ) {
 
-    private var currentState = WirelessDebugState.DISCONNECTED
+    private val scope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val mdns =
+        KadbMdnsAndroid(activity.applicationContext)
+
+    @Volatile
+    private var adb: Kadb? = null
+
+    @Volatile
+    private var currentState =
+        WirelessDebugState.DISCONNECTED
+
+    @Volatile
     private var lastError: String? = null
-    private var savedDetails: WirelessDebugDetails? = null
+
+    private val keyFile =
+        File(activity.filesDir, "adb_host_private_key.pem")
+
+    private val keyStore = object : KadbPrivateKeyStore {
+
+        override fun readPrivateKeyPem(): ByteArray? {
+            return if (keyFile.exists()) {
+                keyFile.readBytes()
+            } else {
+                null
+            }
+        }
+
+        override fun writePrivateKeyPemAtomic(
+            privateKeyPem: ByteArray
+        ) {
+            val temporary =
+                File(activity.filesDir, "adb_host_private_key.tmp")
+
+            temporary.writeBytes(privateKeyPem)
+
+            if (!temporary.renameTo(keyFile)) {
+                temporary.delete()
+                throw IllegalStateException(
+                    "Could not save ADB identity."
+                )
+            }
+        }
+
+        override fun clear() {
+            keyFile.delete()
+        }
+    }
+
+    init {
+        KadbCert.configure(store = keyStore)
+    }
 
     fun isSupported(): Boolean {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
@@ -38,7 +95,7 @@ class WirelessDebugManager(
 
     fun getState(): WirelessDebugState {
         if (!isSupported()) {
-            currentState = WirelessDebugState.UNSUPPORTED
+            return WirelessDebugState.UNSUPPORTED
         }
 
         return currentState
@@ -47,22 +104,28 @@ class WirelessDebugManager(
     fun getStatusMessage(): String {
         return when (getState()) {
             WirelessDebugState.UNSUPPORTED ->
-                "Wireless Debugging requires Android 11 or newer."
+                "Android 11 or newer is required."
 
             WirelessDebugState.DISCONNECTED ->
-                "Not connected. Enable Wireless Debugging in Developer Options."
+                "Not connected."
 
             WirelessDebugState.WAITING_FOR_PAIRING ->
-                "Waiting for pairing information."
+                "Open the Android pairing dialog."
 
-            WirelessDebugState.PAIRING_DETAILS_READY ->
-                "Pairing information validated. Device authorization is still required."
+            WirelessDebugState.DISCOVERING ->
+                "Searching for your device..."
+
+            WirelessDebugState.PAIRING ->
+                "Pairing with your device..."
+
+            WirelessDebugState.CONNECTING ->
+                "Establishing ADB connection..."
 
             WirelessDebugState.CONNECTED ->
-                "Connected."
+                "ADB connected successfully."
 
             WirelessDebugState.ERROR ->
-                lastError ?: "An unknown error occurred."
+                lastError ?: "Unknown connection error."
         }
     }
 
@@ -81,14 +144,16 @@ class WirelessDebugManager(
             try {
                 activity.startActivity(intent)
 
-                currentState = WirelessDebugState.WAITING_FOR_PAIRING
-                lastError = null
+                currentState =
+                    WirelessDebugState.WAITING_FOR_PAIRING
 
+                lastError = null
                 return true
+
             } catch (_: ActivityNotFoundException) {
-                // Try the next settings screen.
+                // Try another settings screen.
             } catch (_: SecurityException) {
-                // Try the next settings screen.
+                // Try another settings screen.
             }
         }
 
@@ -97,123 +162,200 @@ class WirelessDebugManager(
     }
 
     /**
-     * Stores the connection information internally.
-     * The UI does not need to display the IP or ports.
+     * Starts mDNS discovery and attempts authorized pairing.
+     * The Android pairing dialog must be active.
      */
-    fun savePairingDetails(
-        details: WirelessDebugDetails
-    ): String? {
-
-        val error = validateDetails(details)
-
-        if (error != null) {
-            setError(error)
-            return error
-        }
-
-        savedDetails = details.copy(
-            ipAddress = details.ipAddress.trim(),
-            pairingCode = details.pairingCode.trim()
-        )
-
-        currentState = WirelessDebugState.PAIRING_DETAILS_READY
-        lastError = null
-
-        return null
-    }
-
-    /**
-     * Accepts the six-digit code from the simplified UI.
-     * Connection details must already have been obtained separately.
-     */
-    fun submitPairingCode(code: String): String? {
-        val details = savedDetails
-            ?: return "Connection details are not available yet."
+    fun pairWithCode(
+        code: String,
+        onStatus: (String) -> Unit,
+        onComplete: (Boolean, String) -> Unit
+    ) {
 
         val cleanCode = code.trim()
 
         if (cleanCode.length != 6 ||
             !cleanCode.all { it in '0'..'9' }
         ) {
-            return "Enter a valid six-digit pairing code."
+            onComplete(false, "Enter a valid six-digit code.")
+            return
         }
-
-        savedDetails = details.copy(
-            pairingCode = cleanCode
-        )
-
-        currentState = WirelessDebugState.PAIRING_DETAILS_READY
-
-        return null
-    }
-
-    fun validateDetails(
-        details: WirelessDebugDetails
-    ): String? {
 
         if (!isSupported()) {
-            return "Android 11 or newer is required."
+            onComplete(false, "Android 11 or newer is required.")
+            return
         }
 
-        val address = details.ipAddress.trim()
+        scope.launch {
 
-        if (address.isEmpty()) {
-            return "Connection address is missing."
+            try {
+                updateStatus(
+                    WirelessDebugState.DISCOVERING,
+                    "Searching for the pairing service...",
+                    onStatus
+                )
+
+                // Prepare a persistent ADB host identity.
+                KadbCert.ensureReady()
+
+                // Start local network service discovery.
+                mdns.start()
+
+                val pairingState =
+                    withTimeoutOrNull(30_000L) {
+                        mdns.state.first {
+                            it.pairDevices.isNotEmpty()
+                        }
+                    } ?: throw Exception(
+                        "Pairing service not found. Open Android's Pair device with pairing code dialog."
+                    )
+
+                val pairingDevices =
+                    pairingState.pairDevices
+
+                if (pairingDevices.size != 1) {
+                    throw Exception(
+                        "Multiple pairing devices found. " +
+                        "Leave only your intended device's pairing dialog active."
+                    )
+                }
+
+                val target = pairingDevices.first()
+
+                updateStatus(
+                    WirelessDebugState.PAIRING,
+                    "Pairing with ${target.host}...",
+                    onStatus
+                )
+
+                // Perform actual ADB pairing.
+                Kadb.pair(
+                    host = target.host,
+                    port = target.port,
+                    pairingCode = cleanCode
+                )
+
+                updateStatus(
+                    WirelessDebugState.CONNECTING,
+                    "Pairing succeeded. Finding the connection service...",
+                    onStatus
+                )
+
+                // Pairing and connection use different mDNS services.
+                val connectionState =
+                    withTimeoutOrNull(30_000L) {
+                        mdns.state.first { state ->
+                            state.connectDevices.any {
+                                it.host == target.host
+                            }
+                        }
+                    } ?: throw Exception(
+                        "Paired, but the ADB connection service was not found."
+                    )
+
+                val connectionDevice =
+                    connectionState.connectDevices.firstOrNull {
+                        it.host == target.host
+                    } ?: throw Exception(
+                        "Could not find the matching connection endpoint."
+                    )
+
+                val client = Kadb.create(
+                    connectionDevice.host,
+                    connectionDevice.port
+                )
+
+                try {
+                    val response =
+                        client.shell("echo NeBoostPlus")
+
+                    if (!response.output.contains("NeBoostPlus")) {
+                        throw Exception(
+                            "ADB connection verification failed."
+                        )
+                    }
+
+                    adb?.close()
+                    adb = client
+
+                } catch (error: Exception) {
+                    client.close()
+                    throw error
+                }
+
+                updateStatus(
+                    WirelessDebugState.CONNECTED,
+                    "ADB connected successfully.",
+                    onStatus
+                )
+
+                complete(true, "NeBoostPlus is connected.", onComplete)
+
+            } catch (error: Exception) {
+
+                setError(
+                    error.message ?: "ADB pairing failed."
+                )
+
+                complete(
+                    false,
+                    getStatusMessage(),
+                    onComplete
+                )
+            }
         }
-
-        if (!isValidIpAddress(address)) {
-            return "Connection address is invalid."
-        }
-
-        if (details.pairingPort !in 1..65535) {
-            return "Pairing port is invalid."
-        }
-
-        if (details.connectionPort !in 1..65535) {
-            return "Connection port is invalid."
-        }
-
-        if (details.pairingPort == details.connectionPort) {
-            return "Pairing and connection ports must be different."
-        }
-
-        if (details.pairingCode.length != 6 ||
-            !details.pairingCode.all { it in '0'..'9' }
-        ) {
-            return "Enter a valid six-digit pairing code."
-        }
-
-        return null
-    }
-
-    fun getSavedDetails(): WirelessDebugDetails? {
-        return savedDetails
-    }
-
-    fun hasConnectionDetails(): Boolean {
-        return savedDetails != null
     }
 
     /**
-     * Call this only after a real ADB connection succeeds.
+     * Run a command through the established ADB connection.
+     * Only use commands intended for your own device.
      */
-    fun markConnected() {
-        currentState = WirelessDebugState.CONNECTED
-        lastError = null
+    fun executeCommand(
+        command: String,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        scope.launch {
+            try {
+                val client = adb
+                    ?: throw Exception("ADB is not connected.")
+
+                val response = client.shell(command)
+
+                withContext(Dispatchers.Main) {
+                    onComplete(
+                        response.exitCode == 0,
+                        response.output
+                    )
+                }
+
+            } catch (error: Exception) {
+                withContext(Dispatchers.Main) {
+                    onComplete(
+                        false,
+                        error.message ?: "Command failed."
+                    )
+                }
+            }
+        }
+    }
+
+    fun hasConnection(): Boolean {
+        return adb?.connectionCheck() == true
     }
 
     fun disconnect() {
-        savedDetails = null
+        adb?.close()
+        adb = null
+
+        mdns.stop()
+
         currentState = WirelessDebugState.DISCONNECTED
         lastError = null
     }
 
-    fun clearError() {
-        lastError = null
-
-        if (currentState == WirelessDebugState.ERROR) {
-            currentState = WirelessDebugState.DISCONNECTED
-        }
+    fun close() {
+        disconnect()
+        mdns.close()
+        scope.cancel()
     }
 
     private fun setError(message: String) {
@@ -221,12 +363,26 @@ class WirelessDebugManager(
         currentState = WirelessDebugState.ERROR
     }
 
-    private fun isValidIpAddress(address: String): Boolean {
-        return try {
-            val parsed = InetAddress.getByName(address)
-            parsed.hostAddress != null
-        } catch (_: Exception) {
-            false
+    private suspend fun updateStatus(
+        state: WirelessDebugState,
+        message: String,
+        callback: (String) -> Unit
+    ) {
+        currentState = state
+        lastError = null
+
+        withContext(Dispatchers.Main) {
+            callback(message)
+        }
+    }
+
+    private suspend fun complete(
+        success: Boolean,
+        message: String,
+        callback: (Boolean, String) -> Unit
+    ) {
+        withContext(Dispatchers.Main) {
+            callback(success, message)
         }
     }
 }
