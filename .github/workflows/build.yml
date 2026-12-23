@@ -36,6 +36,7 @@ jobs:
 
           cp MainActivity.kt app/src/main/java/com/example/fpsboost/
           cp HealthMonitor.kt app/src/main/java/com/example/fpsboost/
+          cp WirelessDebugManager.kt app/src/main/java/com/example/fpsboost/
           cp Logo.png app/src/main/res/drawable/icon.png
 
           cat > app/src/main/res/values/strings.xml <<'EOF'
