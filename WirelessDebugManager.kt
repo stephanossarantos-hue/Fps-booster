@@ -40,22 +40,23 @@ class WirelessDebugManager(
         if (!isSupported()) {
             currentState = WirelessDebugState.UNSUPPORTED
         }
+
         return currentState
     }
 
     fun getStatusMessage(): String {
         return when (getState()) {
             WirelessDebugState.UNSUPPORTED ->
-                "Wireless debugging requires Android 11 or newer."
+                "Wireless Debugging requires Android 11 or newer."
 
             WirelessDebugState.DISCONNECTED ->
                 "Not connected. Enable Wireless Debugging in Developer Options."
 
             WirelessDebugState.WAITING_FOR_PAIRING ->
-                "Waiting for pairing details."
+                "Waiting for pairing information."
 
             WirelessDebugState.PAIRING_DETAILS_READY ->
-                "Pairing details validated. Android authorization is still required."
+                "Pairing information validated. Device authorization is still required."
 
             WirelessDebugState.CONNECTED ->
                 "Connected."
@@ -67,7 +68,7 @@ class WirelessDebugManager(
 
     fun openWirelessDebuggingSettings(): Boolean {
         if (!isSupported()) {
-            setError("Wireless debugging requires Android 11 or newer.")
+            setError("Android 11 or newer is required.")
             return false
         }
 
@@ -79,8 +80,10 @@ class WirelessDebugManager(
         for (intent in intents) {
             try {
                 activity.startActivity(intent)
+
                 currentState = WirelessDebugState.WAITING_FOR_PAIRING
                 lastError = null
+
                 return true
             } catch (_: ActivityNotFoundException) {
                 // Try the next settings screen.
@@ -89,8 +92,59 @@ class WirelessDebugManager(
             }
         }
 
-        setError("Could not open Developer Options.")
+        setError("Could not open Wireless Debugging settings.")
         return false
+    }
+
+    /**
+     * Stores the connection information internally.
+     * The UI does not need to display the IP or ports.
+     */
+    fun savePairingDetails(
+        details: WirelessDebugDetails
+    ): String? {
+
+        val error = validateDetails(details)
+
+        if (error != null) {
+            setError(error)
+            return error
+        }
+
+        savedDetails = details.copy(
+            ipAddress = details.ipAddress.trim(),
+            pairingCode = details.pairingCode.trim()
+        )
+
+        currentState = WirelessDebugState.PAIRING_DETAILS_READY
+        lastError = null
+
+        return null
+    }
+
+    /**
+     * Accepts the six-digit code from the simplified UI.
+     * Connection details must already have been obtained separately.
+     */
+    fun submitPairingCode(code: String): String? {
+        val details = savedDetails
+            ?: return "Connection details are not available yet."
+
+        val cleanCode = code.trim()
+
+        if (cleanCode.length != 6 ||
+            !cleanCode.all { it in '0'..'9' }
+        ) {
+            return "Enter a valid six-digit pairing code."
+        }
+
+        savedDetails = details.copy(
+            pairingCode = cleanCode
+        )
+
+        currentState = WirelessDebugState.PAIRING_DETAILS_READY
+
+        return null
     }
 
     fun validateDetails(
@@ -104,51 +158,30 @@ class WirelessDebugManager(
         val address = details.ipAddress.trim()
 
         if (address.isEmpty()) {
-            return "Enter the device IP address."
+            return "Connection address is missing."
         }
 
         if (!isValidIpAddress(address)) {
-            return "Enter a valid IPv4 or IPv6 address."
+            return "Connection address is invalid."
         }
 
         if (details.pairingPort !in 1..65535) {
-            return "Invalid pairing port."
+            return "Pairing port is invalid."
         }
 
         if (details.connectionPort !in 1..65535) {
-            return "Invalid connection port."
-        }
-
-        if (details.pairingCode.length != 6 ||
-            !details.pairingCode.all { it.isDigit() }
-        ) {
-            return "Enter the six-digit pairing code."
+            return "Connection port is invalid."
         }
 
         if (details.pairingPort == details.connectionPort) {
             return "Pairing and connection ports must be different."
         }
 
-        return null
-    }
-
-    fun savePairingDetails(
-        details: WirelessDebugDetails
-    ): String? {
-
-        val error = validateDetails(details)
-
-        if (error != null) {
-            setError(error)
-            return error
+        if (details.pairingCode.length != 6 ||
+            !details.pairingCode.all { it in '0'..'9' }
+        ) {
+            return "Enter a valid six-digit pairing code."
         }
-
-        savedDetails = details.copy(
-            ipAddress = details.ipAddress.trim()
-        )
-
-        currentState = WirelessDebugState.PAIRING_DETAILS_READY
-        lastError = null
 
         return null
     }
@@ -157,6 +190,13 @@ class WirelessDebugManager(
         return savedDetails
     }
 
+    fun hasConnectionDetails(): Boolean {
+        return savedDetails != null
+    }
+
+    /**
+     * Call this only after a real ADB connection succeeds.
+     */
     fun markConnected() {
         currentState = WirelessDebugState.CONNECTED
         lastError = null
@@ -190,4 +230,3 @@ class WirelessDebugManager(
         }
     }
 }
-
