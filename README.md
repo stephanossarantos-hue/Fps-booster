@@ -3,86 +3,119 @@
 
 ### Android Performance & Gaming Utility
 
-NeBoostPlus is an Android utility designed to help users manage display refresh-rate settings, monitor device health, and access gaming-related performance controls.
+NeBoostPlus is an Android application designed to provide gaming-related controls, display refresh-rate settings, device health monitoring, and performance utilities.
 
-## Download Latest Version
+---
 
-[![Download NeBoostPlus](https://img.shields.io/badge/DOWNLOAD-LATEST%20APK-brightgreen?style=for-the-badge&logo=android)](https://github.com/stephanossarantos-hue/Fps-booster/releases/latest/download/NeBoostPlus.apk)
+## Download NeBoostPlus
 
-### [⬇ DOWNLOAD NEBOOSTPLUS APK](https://github.com/stephanossarantos-hue/Fps-booster/releases/latest/download/NeBoostPlus.apk)
+<p align="center">
+  <a href="https://github.com/stephanossarantos-hue/Fps-booster/releases/latest/download/NeBoostPlus.apk">
+    <img src="https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20APK-LATEST%20VERSION-1677FF?style=for-the-badge&logo=android&logoColor=white" alt="Download Latest NeBoostPlus APK">
+  </a>
+</p>
 
-**Direct download:** Automatically downloads `NeBoostPlus.apk` from the latest published GitHub Release.
+<p align="center">
+  <b>Download the latest version directly.</b><br>
+  No need to search through previous releases.
+</p>
 
-No need to update this link when a new release is published.
+**Direct download:**  
+https://github.com/stephanossarantos-hue/Fps-booster/releases/latest/download/NeBoostPlus.apk
+
+The link automatically targets the APK attached to the latest published GitHub Release.
+
+---
 
 ## Features
 
-- FPS profiles: 60, 90, and 120.
-- Display refresh-rate controls.
-- Device health monitoring.
-- Battery and thermal information.
-- RAM and storage information.
-- Game selector and game launching.
-- Root-optional performance commands.
-- Wireless Debugging interface.
-- Restore supported display settings.
+- **FPS Profiles:** Select 60, 90, and 120 FPS profiles.
+- **Refresh Rate Controls:** Access supported display refresh-rate settings.
+- **Device Health Monitor:** View battery, thermal, RAM, and storage information.
+- **Game Selector:** Select and launch installed games.
+- **Gaming Controls:** Access available performance-related controls.
+- **Root-Optional Commands:** Some advanced commands may require root access.
+- **Wireless Debugging Interface:** Enter and validate Wireless Debugging pairing details.
+- **Restore Settings:** Restore supported display settings.
 
 ## What's New
 
-The current development version includes:
+### Latest Development Version
 
-- New Wireless Debugging interface.
-- Pairing information validation.
-- Device health monitoring.
-- Gaming profile controls.
+- Added Wireless Debugging interface.
+- Added pairing information validation.
+- Added device health monitoring.
+- Added gaming profile controls.
 - Updated Android build workflow.
+- Improved application structure.
 
-See [All Releases](https://github.com/stephanossarantos-hue/Fps-booster/releases) for release history.
+For previous versions, visit [All Releases](https://github.com/stephanossarantos-hue/Fps-booster/releases).
 
-## Installation
+## Installation Guide
 
-1. Click the Download button above.
-2. Wait for the APK to download.
-3. Open `NeBoostPlus.apk`.
-4. Allow installation if Android requests permission.
-5. Install and launch the app.
+1. Press the blue **DOWNLOAD APK** button above.
+2. Wait for `NeBoostPlus.apk` to download.
+3. Open the downloaded APK.
+4. Allow installation from your browser or file manager if Android requests permission.
+5. Press Install.
+6. Open NeBoostPlus.
+
+**Note:** Android requires the user to confirm installation. The download button cannot silently install applications.
 
 ## Requirements
 
 - Compatible Android device.
 - Android 11 or newer for Wireless Debugging settings.
 - Supported display hardware for refresh-rate controls.
-- Root access may be required for some advanced commands.
+- Root access may be required for certain advanced commands.
 
 ## Wireless Debugging
 
 NeBoostPlus currently provides an interface for entering and validating Wireless Debugging information.
 
-**Note:** Actual ADB wireless pairing and connection are not implemented yet.
+**Important:** Actual ADB wireless pairing and connection are not implemented yet. Pairing must still be completed through Android's Wireless Debugging interface.
 
 ## Important Notes
 
-- FPS profiles do not guarantee a specific in-game frame rate.
-- Refresh-rate support depends on device hardware.
-- Some advanced controls require root access.
-- Performance results vary between devices and games.
+- Selecting an FPS profile does not guarantee a specific in-game frame rate.
+- Actual refresh rates depend on device hardware and Android restrictions.
+- Some advanced controls may require root access.
+- Results vary between devices and games.
+- NeBoostPlus does not guarantee increased FPS in every game.
 
 ## Building From Source
 
-NeBoostPlus is built using GitHub Actions.
+NeBoostPlus uses GitHub Actions to build the Android application.
 
-1. Visit the [Actions page](https://github.com/stephanossarantos-hue/Fps-booster/actions).
-2. Open a successful build.
+1. Open the [Actions page](https://github.com/stephanossarantos-hue/Fps-booster/actions).
+2. Select a successful build workflow.
 3. Download the generated APK artifact.
 
-## Report Issues
+## Updates
 
-[Report a Bug or Suggest a Feature](https://github.com/stephanossarantos-hue/Fps-booster/issues).
+Whenever a new GitHub Release is published with the asset named exactly:
+
+`NeBoostPlus.apk`
+
+The blue download button automatically points to that newest release.
+
+You do not need to change the README download URL for every update.
+
+## Report Bugs
+
+Found a problem or have a suggestion?
+
+[Open an Issue](https://github.com/stephanossarantos-hue/Fps-booster/issues).
 
 ## Repository
 
-[GitHub - Fps-booster](https://github.com/stephanossarantos-hue/Fps-booster)
+[NeBoostPlus GitHub Repository](https://github.com/stephanossarantos-hue/Fps-booster)
+
+[View All Releases](https://github.com/stephanossarantos-hue/Fps-booster/releases)
 
 ---
 
-**NeBoostPlus — Take control of your gaming settings.**
+<p align="center">
+  <b>NeBoostPlus</b><br>
+  Take control of your gaming settings.
+</p>
